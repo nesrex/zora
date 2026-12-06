@@ -352,3 +352,180 @@ def _rom_file(rom: bytes | Path) -> Path:
         partial.write_bytes(rom)
         os.replace(partial, path)
     return path
+
+
+CUSTOM_TUNE_ACTIVE = 0x061A
+CUSTOM_TUNE_PTR = 0x062B
+CUSTOM_TUNE_COUNTER = 0x062C
+CUSTOM_TUNE_LENGTH = 0x0632
+EFFECT_REQUEST = 0x0603
+APU_SQ_RANGE = range(0x4000, 0x4008)
+
+
+TUNE1_REQUEST = 0x0602
+RECORDER_TUNE_REQUEST = 0x10
+
+
+def _arm_and_press_recorder(emu: Emulator) -> None:
+    """Enter gameplay, equip the Recorder on B, face a direction, and press B to wield it."""
+    emu.new_game()
+    emu[INV_RECORDER] = 1
+    emu[SELECTED_ITEM_SLOT] = RECORDER_SLOT
+    emu.run(FACE_FRAMES, Button.UP)
+    emu.run(5)
+    emu.press(Button.B)
+
+
+def _capture_tune_trace(
+    emu: Emulator, frames: int = 120
+) -> list[tuple[int, int, int, int, tuple[int, ...]]]:
+    """Trigger the recorder and record custom-tune RAM and APU square registers per frame."""
+    _arm_and_press_recorder(emu)
+    trace: list[tuple[int, int, int, int, tuple[int, ...]]] = []
+    for _ in range(frames):
+        emu.run(1)
+        apu = emu[0x6B]
+        trace.append((
+            emu[CUSTOM_TUNE_ACTIVE],
+            emu[CUSTOM_TUNE_PTR],
+            emu[CUSTOM_TUNE_COUNTER],
+            emu[CUSTOM_TUNE_LENGTH],
+            apu,
+        ))
+    return trace
+
+
+@pytest.mark.slow
+def test_recorder_tune_with_music_on() -> None:
+    """Custom recorder tune activates and advances with background music enabled."""
+    from tests.test_player_settings_wiring import MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS, generate_rom
+    from zora.rom.base_rom import verify_base_rom
+    from zora.rom.player_settings import Music, PlayerSettings, RecorderTuneMode
+    from zora.rom.recorder_tunes import RecorderTune
+
+    tunes = (
+        RecorderTune("zora-tune-one", bytes([0x04, 0x08, 0x0C, 0x10, 0x00])),
+        RecorderTune("zora-tune-two", bytes([0x84, 0x06, 0x0A, 0x0E, 0x00])),
+    )
+    settings = PlayerSettings(
+        music=Music.ON,
+        recorder_tune_mode=RecorderTuneMode.TUNE,
+        recorder_tunes=tunes,
+        recorder_tune_name="zora-tune-one",
+    )
+    rom = generate_rom(MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS[0], verify_base_rom().read_bytes(), settings).rom
+    trace = _capture_tune_trace(Emulator(rom), frames=120)
+
+    assert any(row[0] != 0 for row in trace)
+    assert max(row[1] for row in trace) > min(row[1] for row in trace)
+    assert len({row[4] for row in trace}) > 1
+
+
+@pytest.mark.slow
+def test_recorder_tune_with_music_off() -> None:
+    """Custom recorder tune still activates and advances when background music is off."""
+    from tests.test_player_settings_wiring import MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS, generate_rom
+    from zora.rom.base_rom import verify_base_rom
+    from zora.rom.player_settings import Music, PlayerSettings, RecorderTuneMode
+    from zora.rom.recorder_tunes import RecorderTune
+
+    tunes = (
+        RecorderTune("zora-tune-one", bytes([0x04, 0x08, 0x0C, 0x10, 0x00])),
+        RecorderTune("zora-tune-two", bytes([0x84, 0x06, 0x0A, 0x0E, 0x00])),
+    )
+    settings = PlayerSettings(
+        music=Music.OFF,
+        recorder_tune_mode=RecorderTuneMode.TUNE,
+        recorder_tunes=tunes,
+        recorder_tune_name="zora-tune-one",
+    )
+    rom = generate_rom(MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS[0], verify_base_rom().read_bytes(), settings).rom
+    trace = _capture_tune_trace(Emulator(rom), frames=120)
+
+    assert any(row[0] != 0 for row in trace)
+    assert max(row[1] for row in trace) > 0
+    assert len({row[4] for row in trace}) > 1
+
+
+@pytest.mark.slow
+def test_recorder_tune_random_per_seed_determinism() -> None:
+    """RecorderTuneMode.RANDOM is deterministic per seed and varies across distinct seeds."""
+    from tests.test_player_settings_wiring import MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS, generate_rom
+    from zora.rom.base_rom import verify_base_rom
+    from zora.rom.player_settings import Music, PlayerSettings, RecorderTuneMode
+    from zora.rom.recorder_tunes import RecorderTune
+
+    base_bytes = verify_base_rom().read_bytes()
+    tunes = (
+        RecorderTune("zora-tune-one", bytes([0x04, 0x08, 0x0C, 0x10, 0x00])),
+        RecorderTune("zora-tune-two", bytes([0x84, 0x06, 0x0A, 0x0E, 0x00])),
+    )
+    settings = PlayerSettings(
+        music=Music.ON,
+        recorder_tune_mode=RecorderTuneMode.RANDOM,
+        recorder_tunes=tunes,
+    )
+    rom_a1 = generate_rom(MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS[0], base_bytes, settings).rom
+    rom_a2 = generate_rom(MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS[0], base_bytes, settings).rom
+    assert rom_a1 == rom_a2
+
+    trace_a1 = tuple(_capture_tune_trace(Emulator(rom_a1), frames=120))
+    trace_a2 = tuple(_capture_tune_trace(Emulator(rom_a2), frames=120))
+    assert trace_a1 == trace_a2
+
+    distinct_traces = {trace_a1}
+    for seed in range(1, 8):
+        rom_other = generate_rom(MVP_BASELINE_LEVEL_ENCODING_OFF, seed, base_bytes, settings).rom
+        distinct_traces.add(tuple(_capture_tune_trace(Emulator(rom_other), frames=120)))
+        if len(distinct_traces) > 1:
+            break
+
+    assert len(distinct_traces) > 1
+
+
+@pytest.mark.slow
+def test_recorder_tune_coexists_with_compass_chime() -> None:
+    """Triggering an effect/chime mid-playback preserves custom tune state progression."""
+    from tests.test_player_settings_wiring import MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS, generate_rom
+    from zora.rom.base_rom import verify_base_rom
+    from zora.rom.player_settings import Music, PlayerSettings, RecorderTuneMode
+    from zora.rom.recorder_tunes import RecorderTune
+
+    tunes = (
+        RecorderTune("zora-tune-one", bytes([0x04, 0x08, 0x0C, 0x10, 0x00])),
+        RecorderTune("zora-tune-two", bytes([0x84, 0x06, 0x0A, 0x0E, 0x00])),
+    )
+    settings = PlayerSettings(
+        music=Music.ON,
+        recorder_tune_mode=RecorderTuneMode.TUNE,
+        recorder_tunes=tunes,
+        recorder_tune_name="zora-tune-two",
+    )
+    rom = generate_rom(MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS[0], verify_base_rom().read_bytes(), settings).rom
+    emu = Emulator(rom)
+    _arm_and_press_recorder(emu)
+
+    early = []
+    for _ in range(3):
+        emu.run(1)
+        early.append((emu[CUSTOM_TUNE_ACTIVE], emu[CUSTOM_TUNE_PTR], emu[CUSTOM_TUNE_COUNTER], emu[0x6B]))
+    assert any(active != 0 for active, _, _, _ in early)
+
+    emu[EFFECT_REQUEST] = 0x01
+    after = []
+    for _ in range(20):
+        emu.run(1)
+        after.append((
+            emu[CUSTOM_TUNE_ACTIVE],
+            emu[CUSTOM_TUNE_PTR],
+            emu[CUSTOM_TUNE_COUNTER],
+            emu[0x6B],
+            emu[0x0607],
+        ))
+
+    active_after = [row for row in after if row[0] != 0]
+    assert active_after
+    assert any(row[2] for row in active_after)
+    assert max(row[1] for row in after) > max(row[1] for row in early)
+    assert after[-1][0] == 0
+    assert after[-1][4] == 0

@@ -28,7 +28,9 @@ from zora.rom.layout import LEVEL_LABEL_RECORD, LEVEL_LABEL_RECORD_SIZE, LOW_HEA
 from tests.test_link_art import PEOPLE_FOLDER
 from zora.rom.link_art import art_set_from_file
 from zora.rom.link_sprite import SpriteSet
+from zora.rom.recorder_tunes import RecorderTune
 from zora.rom.player_settings import (
+    RecorderTuneMode,
     CharacterColors, DeathWarp, LinkSprite, LowHealthBeep, Music, PlayerSettingError, PlayerSettings, SelectSwap,
     apply_player_settings, written_offsets,
 )
@@ -40,6 +42,11 @@ VIVID = 0x24
 LEVEL_INFO = 0x6B7E                  # WRAM: the loaded level information
 HEART_ENTRY, TUNIC_ENTRY = 8, 20     # its palette record's background 1.1 and sprite 0.1
 # Every non-default choice of every setting
+SAMPLE_RECORDER_TUNES = (
+    RecorderTune("zora-test-a", bytes([0x04, 0x08, 0x0C, 0x00])),
+    RecorderTune("zora-test-b", bytes([0x84, 0x06, 0x0A, 0x00])),
+)
+
 NON_DEFAULTS: dict[str, tuple[Any, ...]] = {
     "select_swap": (SelectSwap.OFF, SelectSwap.SWAP_ONLY),
     "low_health_beep": (LowHealthBeep.KEPT, LowHealthBeep.HALF_SPEED, LowHealthBeep.QUARTER_SPEED),
@@ -54,12 +61,13 @@ NON_DEFAULTS: dict[str, tuple[Any, ...]] = {
     "link_sprite": (LinkSprite.SET,),
     "link_colors": ((VIVID, 0x17), (0x27, VIVID)),
     "link_sprite_swap": (True,),
+    "recorder_tune_mode": (RecorderTuneMode.TUNE, RecorderTuneMode.RANDOM),
 }
 # A Link sprite set for the cases (FP-LINK-02's Check: 640 bytes of any content), given with the
 # Link sprite's choice: the set field alone writes nothing. Playable character's colors writes only
 # with a set that has colors of its own (tests/test_character_colors.py), which the test set has not.
 TEST_SPRITE_SET = SpriteSet("Test set", "ZORA tests", "made for this test", bytes(range(256)) * 2 + bytes(128))
-WITH_ANOTHER = frozenset({"sprite_set", "character_colors"})
+WITH_ANOTHER = frozenset({"sprite_set", "character_colors", "recorder_tunes", "recorder_tune_name"})
 # Randomized music (docs/design/music-settings.md): applied after the player settings
 # (zora.rom.music.randomize), so here a random Music value only chooses the statistics screen's music
 # build and the switch beside it writes nothing (test_randomized_music_chooses_only_the_statistics_screen).
@@ -146,12 +154,63 @@ def beside(name: str) -> PlayerSettings:
     if name == "link_sprite_swap":
         old_man = art_set_from_file((PEOPLE_FOLDER / "old-man.json").read_text(encoding="utf-8"))
         return replace(PlayerSettings(), link_sprite=LinkSprite.SET, sprite_set=old_man)
+    if name == "recorder_tune_mode":
+        return replace(PlayerSettings(), recorder_tunes=SAMPLE_RECORDER_TUNES, recorder_tune_name="zora-test-a")
+    if name == "recorder_tune_name":
+        return replace(PlayerSettings(), recorder_tune_mode=RecorderTuneMode.TUNE, recorder_tunes=SAMPLE_RECORDER_TUNES, recorder_tune_name="zora-test-a")
     return PlayerSettings()
 
 
 def one_setting(name: str, value: Any) -> PlayerSettings:
     """What a setting's case starts from with that one setting changed."""
     return replace(beside(name), **{name: value})
+
+
+def _piece_len(piece: Any) -> int:
+    if isinstance(piece, (bytes, bytearray)):
+        return len(piece)
+    if isinstance(piece, str):
+        return len(bytes.fromhex(piece))
+    if isinstance(piece, (tuple, list)):
+        return sum(_piece_len(x) for x in piece)
+    raise TypeError(f"Unsupported patch piece: {type(piece)!r}")
+
+
+def written_offsets(name: str) -> set[int]:
+    """Return ROM byte offsets written by `name` (or `STATISTICS_SCREEN`)."""
+    from zora.rom.player_settings import _write, SETTINGS
+
+    base_rom = bytearray(unset(MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS[0]))
+    if name == STATISTICS_SCREEN:
+        out: set[int] = set()
+        for choice, runs in SETTINGS["statistics_screen"].items():
+            if choice == "lozft2":
+                from zora.rom.base_rom import player_rom_of, remember_repo_base_rom
+                from zora.rom.music.lozft import with_lozft2_statistics
+                music_rom = apply_player_settings(bytes(base_rom), replace(UNSET, music=Music.RANDOM_STANDARD))
+                lozft2_rom = with_lozft2_statistics(music_rom, player_rom_of(remember_repo_base_rom()))
+                out.update(i for i, (a, b) in enumerate(zip(music_rom, lozft2_rom, strict=True)) if a != b)
+                continue
+            probe = bytearray(base_rom)
+            _write(probe, runs)
+            out.update(i for i, (a, b) in enumerate(zip(base_rom, probe, strict=True)) if a != b)
+        return out
+    if name in {"recorder_tune_mode", "recorder_tunes", "recorder_tune_name"}:
+        from zora.rom.code_patch_data import PATCHES, SYMBOLS
+        out = set()
+        for off, piece in PATCHES["recorder-tunes"]:
+            out.update(range(off, off + _piece_len(piece)))
+        script_off = SYMBOLS["ZORA_B0_RecorderTuneScript"]
+        out.update(range(script_off, script_off + 64))
+        return out
+    start_rom = bytearray(apply_player_settings(bytes(base_rom), beside(name)))
+    probe = bytearray(start_rom)
+    for val in NON_DEFAULTS[name]:
+        candidate = apply_player_settings(bytes(start_rom), one_setting(name, val))
+        for i, (a, b) in enumerate(zip(start_rom, candidate, strict=True)):
+            if a != b:
+                probe[i] = b
+    return {i for i, (a, b) in enumerate(zip(start_rom, probe, strict=True)) if a != b}
 
 
 @pytest.mark.parametrize(("name", "value"), CASES, ids=CASE_IDS)

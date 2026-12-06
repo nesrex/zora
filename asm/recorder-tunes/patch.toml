@@ -1,0 +1,21 @@
+# Custom Recorder Tune patch (bank 0): plays a per-seed custom script from
+# ZORA_B0_RecorderTuneScript (up to 64 bytes including trailing $00) via its own
+# state bytes without altering TunePtr1, TuneScripts1, Compass Chime ($06), or
+# existing audio hooks (0x01AE5 / 0x0184A).
+
+[[segment]]
+name = "ZORA_B0_RECORDER_TUNE"
+bank = 0
+size = 0x100
+
+[exports]
+bank_00 = ["ZORA_B0_RecorderTuneScript"]
+
+[[hook]]
+name = "recorder-tune-drive"
+offset = 0x01AEC
+length = 3
+note = "Hook LDA Tune1 inside DriveTune1 (0x01AEC) to run custom recorder tune playback."
+code = """
+    JMP CheckCustomRecorderTune
+"""

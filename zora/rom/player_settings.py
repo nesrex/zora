@@ -23,6 +23,7 @@ row like the boss-sound label's Random), so the same flag string and seed always
 result and no draw of generation's moves (resolved_player_settings).
 """
 from __future__ import annotations
+from zora.rom.recorder_tunes import RecorderTune, select_tune
 
 import hashlib
 import re
@@ -245,6 +246,15 @@ BOSS_SOUND_WORD_LENGTH = 4
 BOSS_SOUND_WORD_CHARACTERS = LEVEL_WORD_CHARACTERS          # the same font
 BOSS_SOUND_WORD_ADDRESS = SYMBOLS["ZORA_B5_BossSoundWord"]  # fp-roar-01's second label record
 BOSS_SOUND_WORD_STREAM = b"zora boss-sound word:"
+RECORDER_TUNE_STREAM = b"zora recorder tune:"
+# Keep in sync with ZORA_B0_RecorderTuneScript buffer capacity (including 0x00 terminator).
+RECORDER_TUNE_MAX_BYTES = 64
+
+
+class RecorderTuneMode(Enum):
+    OFF = "off"
+    TUNE = "tune"
+    RANDOM = "random"
 
 
 class PlayerSettingError(ValueError):
@@ -339,6 +349,9 @@ class PlayerSettings:
     # The crop guide on the file-select screen (asm/crop-guide/): on by default, as every ROM had it before
     # it was a setting (2026-11-17). Last, so the fields' order before it stays.
     crop_guide: bool = True
+    recorder_tune_mode: RecorderTuneMode = RecorderTuneMode.OFF
+    recorder_tunes: tuple[RecorderTune, ...] = ()
+    recorder_tune_name: str | None = None
 
     @property
     def randomize_music(self) -> bool:
@@ -351,7 +364,8 @@ class PlayerSettings:
         on its own, boss_sound_word)."""
         return (self.low_health_beep is LowHealthBeep.RANDOM or RANDOM_COLOR in self.tunic_colors
                 or self.heart_color == RANDOM_COLOR or self.level_word == RANDOM_LEVEL_WORD
-                or self.link_sprite is LinkSprite.RANDOM)
+                or self.link_sprite is LinkSprite.RANDOM
+                or self.recorder_tune_mode is RecorderTuneMode.RANDOM)
 
     def __post_init__(self) -> None:
         check_level_word(self.level_word)
@@ -371,6 +385,17 @@ class PlayerSettings:
             raise PlayerSettingError(f"Link sprite: {self.link_sprite.value} needs a sprite set; none is loaded")
         if self.link_sprite_swap and not (self.link_sprite is LinkSprite.RANDOM or has_swap(self.sprite_set)):
             raise PlayerSettingError("Link sprite: the swap needs a set of a person who can also be drawn as Link")
+        if self.recorder_tune_mode is not RecorderTuneMode.OFF:
+            if not self.recorder_tunes:
+                raise PlayerSettingError("recorder tune requires at least one tune")
+            for tune in self.recorder_tunes:
+                if len(tune.script) > RECORDER_TUNE_MAX_BYTES:
+                    raise PlayerSettingError(f"recorder tune {tune.name!r} exceeds {RECORDER_TUNE_MAX_BYTES} bytes")
+            if self.recorder_tune_mode is RecorderTuneMode.TUNE:
+                if not self.recorder_tune_name:
+                    raise PlayerSettingError("recorder tune mode 'tune' requires recorder_tune_name")
+                if not any(t.name == self.recorder_tune_name for t in self.recorder_tunes):
+                    raise PlayerSettingError(f"unknown recorder tune {self.recorder_tune_name!r}")
 
 
 def check_palette_value(name: str, value: int, random_allowed: bool = True) -> None:
@@ -488,9 +513,14 @@ def resolved_player_settings(settings: PlayerSettings, seed: int) -> PlayerSetti
         swap = False                                   # Random never swaps
     else:
         swap = settings.link_sprite_swap
+    tune_mode, tune_name = settings.recorder_tune_mode, settings.recorder_tune_name
+    if tune_mode is RecorderTuneMode.RANDOM:
+        chosen = select_tune(settings.recorder_tunes, seed, stream=RECORDER_TUNE_STREAM.decode("ascii"))
+        tune_mode = RecorderTuneMode.TUNE
+        tune_name = chosen.name
     return replace(settings, low_health_beep=beep, tunic_colors=random_tunic_colors(settings.tunic_colors, seed),
                    heart_color=heart, level_word=word, link_sprite=sprite, sprite_set=sprite_set,
-                   link_sprite_swap=swap)
+                   link_sprite_swap=swap, recorder_tune_mode=tune_mode, recorder_tune_name=tune_name)
 
 
 def random_sprite_set(players_set: LinkSpriteSet | None, seed: int) -> LinkSpriteSet | None:
@@ -571,6 +601,8 @@ def write_player_settings(rom: bytes, settings: PlayerSettings, coop: bool = Fal
     link_other_colors(out, others)
     heart_color(out, settings.heart_color)
     music(out, settings.music)
+    selected_tune = next((t for t in settings.recorder_tunes if t.name == settings.recorder_tune_name), None)
+    recorder_tune(out, settings.recorder_tune_mode, selected_tune)
     level_word(out, settings.level_word)
     boss_sound_word(out, settings.boss_sound_word)
     link_sprite(out, settings.link_sprite, settings.sprite_set)
@@ -1167,3 +1199,17 @@ def player_settings_from_page(values: Mapping[str, Any]) -> PlayerSettings:
             chosen[field] = SWITCH_WORDS[values[key]]
     return PlayerSettings(tunic_colors=tunics, heart_color=values.get(PAGE_HEART_SLOT, defaults.heart_color),
                           **chosen)
+
+
+def recorder_tune(rom: bytearray, mode: RecorderTuneMode, tune: RecorderTune | None) -> None:
+    """Write custom recorder tune hook and script bytes when enabled; leave ROM untouched when OFF."""
+    if mode is RecorderTuneMode.OFF:
+        return
+    if tune is None:
+        raise PlayerSettingError("recorder tune mode 'tune' has no selected tune")
+    _write(rom, PATCHES["recorder-tunes"])
+    script_offset = SYMBOLS["ZORA_B0_RecorderTuneScript"]
+    if len(tune.script) > RECORDER_TUNE_MAX_BYTES:
+        raise PlayerSettingError(f"recorder tune {tune.name!r} exceeds {RECORDER_TUNE_MAX_BYTES} bytes")
+    rom[script_offset : script_offset + RECORDER_TUNE_MAX_BYTES] = bytes(RECORDER_TUNE_MAX_BYTES)
+    rom[script_offset : script_offset + len(tune.script)] = tune.script

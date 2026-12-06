@@ -56,7 +56,7 @@ files = ["zora", "zora_export", "zora_measure", "zora_web", "tests", "scripts/ch
          "scripts/flag_names.py", "scripts/encoder_check.py", "scripts/full_tier.py", "scripts/job.py",
          "scripts/jobs.py", "scripts/build_apworld.py", "scripts/check_apworld.py", "scripts/guide_page.py",
          "scripts/affected_tests.py", "scripts/check_base_rom.py"]
-python_version = "3.11"
+python_version = "3.12"
 strict = true
 
 # Legacy data-layer modules predate strict typing; they parse clean with these
@@ -75,6 +75,10 @@ warn_return_any = true
 disallow_untyped_defs = false
 disallow_untyped_calls = false
 disallow_any_generics = false
+
+[[tool.mypy.overrides]]
+module = ["numpy", "numpy.*"]
+ignore_errors = true
 
 # Ruff: Archipelago's ruff.toml copied exactly (Archipelago commit 54803be0; its style guide is
 # docs/style.md there; notes in docs/style-archipelago.md). scripts/verify.sh runs it on zora/ and its siblings.

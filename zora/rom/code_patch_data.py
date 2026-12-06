@@ -178,10 +178,20 @@ PATCHES: dict[str, tuple[tuple[int, Piece], ...]] = {
         (0x0B7D2, bytes.fromhex("20000125201f012523a0012523bf012520210127203e012723810127239e0127ffa900850aa91a8514"
                                 "a020b9c2b79914038810f760")),
     ),
+    "recorder-tunes": (
+        (0x00360, bytes.fromhex("0000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+                                "0000000000000000000000000000000000000000000000ad1a06d008ad0706c910f01160ad0706c910"
+                                "f018a9008d1a06ad070660a9018d1a06a9008d2b06a9018d2c066868ce2c06d05aac2b06ee2b06b950"
+                                "83f0393013202b9ca97f8d0540a9868d0440a9088d2c0660297f8d3206ac2b06ee2b06b95083f01420"
+                                "2b9ca97f8d0540a9868d0440ad32068d2c0660a9008d1a068d07068d0640a9908d0440a9088d074060"
+                                "60")),
+        (0x01AEC, bytes.fromhex("4c9083")),
+    ),
 }
 
 # Data the passes fill per seed: exported label -> file offset.
 SYMBOLS: dict[str, int] = {
+    "ZORA_B0_RecorderTuneScript": 0x00360,
     "ZORA_B1_OneTimeWares": 0x07E51,
     "ZORA_B1_ProgressiveItems": 0x07E50,
     "ZORA_B2_CodeIcons": 0x0AFB0,

@@ -66,3 +66,10 @@ owner = "flags2:ap-items"
 banks = [6]
 start = 0xADC0
 size = 0xA0
+
+[[placement]]
+segment = "ZORA_B0_RECORDER_TUNE"
+owner = "series:recorder-tunes"
+banks = [0]
+start = 0x8350
+size = 0x100
