@@ -98,6 +98,9 @@ class Button(IntFlag):
     A = 0x80
 
 
+NO_BUTTONS = Button(0)
+
+
 class Mode(IntEnum):
     """GameMode values the tests wait for."""
     TITLE = 0x00
@@ -161,7 +164,7 @@ class Emulator:
         self.untouched = False
         self.nes[address] = value
 
-    def run(self, frames: int, buttons: Button = Button(0)) -> None:
+    def run(self, frames: int, buttons: Button = NO_BUTTONS) -> None:
         """Step `frames` frames holding `buttons`, then release them."""
         self.untouched = False
         self.nes.controller = int(buttons)
@@ -183,7 +186,7 @@ class Emulator:
         self.run(after)
 
     def run_until(self, done: Callable[[], bool], limit: int = 600,
-                  buttons: Button = Button(0)) -> int:
+                  buttons: Button = NO_BUTTONS) -> int:
         """Step frame by frame until `done()`; return the frames taken."""
         for taken in range(limit):
             if done():
@@ -359,6 +362,7 @@ CUSTOM_TUNE_PTR = 0x062B
 CUSTOM_TUNE_COUNTER = 0x062C
 CUSTOM_TUNE_LENGTH = 0x0632
 EFFECT_REQUEST = 0x0603
+EFFECT_ACTIVE = 0x0607
 APU_SQ_RANGE = range(0x4000, 0x4008)
 
 
@@ -384,7 +388,7 @@ def _capture_tune_trace(
     trace: list[tuple[int, int, int, int, tuple[int, ...]]] = []
     for _ in range(frames):
         emu.run(1)
-        apu = emu[0x6B]
+        apu = (emu[0x6B],)
         trace.append((
             emu[CUSTOM_TUNE_ACTIVE],
             emu[CUSTOM_TUNE_PTR],
@@ -398,7 +402,9 @@ def _capture_tune_trace(
 @pytest.mark.slow
 def test_recorder_tune_with_music_on() -> None:
     """Custom recorder tune activates and advances with background music enabled."""
-    from tests.test_player_settings_wiring import MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS, generate_rom
+    from tests.test_player_settings_wiring import SEEDS
+    from zora.flags.presets import MVP_BASELINE_LEVEL_ENCODING_OFF
+    from zora.generate.pipeline import generate_rom
     from zora.rom.base_rom import verify_base_rom
     from zora.rom.player_settings import Music, PlayerSettings, RecorderTuneMode
     from zora.rom.recorder_tunes import RecorderTune
@@ -424,7 +430,9 @@ def test_recorder_tune_with_music_on() -> None:
 @pytest.mark.slow
 def test_recorder_tune_with_music_off() -> None:
     """Custom recorder tune still activates and advances when background music is off."""
-    from tests.test_player_settings_wiring import MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS, generate_rom
+    from tests.test_player_settings_wiring import SEEDS
+    from zora.flags.presets import MVP_BASELINE_LEVEL_ENCODING_OFF
+    from zora.generate.pipeline import generate_rom
     from zora.rom.base_rom import verify_base_rom
     from zora.rom.player_settings import Music, PlayerSettings, RecorderTuneMode
     from zora.rom.recorder_tunes import RecorderTune
@@ -450,7 +458,9 @@ def test_recorder_tune_with_music_off() -> None:
 @pytest.mark.slow
 def test_recorder_tune_random_per_seed_determinism() -> None:
     """RecorderTuneMode.RANDOM is deterministic per seed and varies across distinct seeds."""
-    from tests.test_player_settings_wiring import MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS, generate_rom
+    from tests.test_player_settings_wiring import SEEDS
+    from zora.flags.presets import MVP_BASELINE_LEVEL_ENCODING_OFF
+    from zora.generate.pipeline import generate_rom
     from zora.rom.base_rom import verify_base_rom
     from zora.rom.player_settings import Music, PlayerSettings, RecorderTuneMode
     from zora.rom.recorder_tunes import RecorderTune
@@ -486,7 +496,9 @@ def test_recorder_tune_random_per_seed_determinism() -> None:
 @pytest.mark.slow
 def test_recorder_tune_coexists_with_compass_chime() -> None:
     """Triggering an effect/chime mid-playback preserves custom tune state progression."""
-    from tests.test_player_settings_wiring import MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS, generate_rom
+    from tests.test_player_settings_wiring import SEEDS
+    from zora.flags.presets import MVP_BASELINE_LEVEL_ENCODING_OFF
+    from zora.generate.pipeline import generate_rom
     from zora.rom.base_rom import verify_base_rom
     from zora.rom.player_settings import Music, PlayerSettings, RecorderTuneMode
     from zora.rom.recorder_tunes import RecorderTune
@@ -520,7 +532,7 @@ def test_recorder_tune_coexists_with_compass_chime() -> None:
             emu[CUSTOM_TUNE_PTR],
             emu[CUSTOM_TUNE_COUNTER],
             emu[0x6B],
-            emu[0x0607],
+            emu[EFFECT_ACTIVE],
         ))
 
     active_after = [row for row in after if row[0] != 0]

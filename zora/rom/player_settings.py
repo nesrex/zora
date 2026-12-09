@@ -23,7 +23,6 @@ row like the boss-sound label's Random), so the same flag string and seed always
 result and no draw of generation's moves (resolved_player_settings).
 """
 from __future__ import annotations
-from zora.rom.recorder_tunes import RecorderTune, select_tune
 
 import hashlib
 import re
@@ -76,6 +75,7 @@ from .link_sprite import (
 )
 from .parse.text import REFUSAL_SLOT
 from .player_settings_data import SETTINGS
+from .recorder_tunes import RecorderTune, select_tune
 from .revision import (
     NES_HEADER_SIZE,
     TUNIC_COLOR_COPIES,

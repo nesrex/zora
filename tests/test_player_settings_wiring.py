@@ -17,24 +17,31 @@ import pytest
 
 from tests.emulator import Button, Emulator
 from tests.test_feature_patches import BOOMERANG_SLOT, HOT_KEY_LABEL, INVENTORY_HEADING
+from tests.test_link_art import PEOPLE_FOLDER
 from tests.test_player_settings import _armed_start, _select_presses
-from zora_web.api import player_settings_from_page
 from zora.flags.presets import MVP_BASELINE, MVP_BASELINE_LEVEL_ENCODING_OFF
 from zora.generate.pipeline import generate_rom, generate_world, plan
 from zora.rom import level_encoding
 from zora.rom.base_rom import piece_bytes, verify_base_rom
 from zora.rom.code_patches import SEED_CODE_ADDRESS, SEED_CODE_LENGTH, seed_code
 from zora.rom.layout import LEVEL_LABEL_RECORD, LEVEL_LABEL_RECORD_SIZE, LOW_HEALTH_BEEP_OPERAND_ADDRESS
-from tests.test_link_art import PEOPLE_FOLDER
 from zora.rom.link_art import art_set_from_file
 from zora.rom.link_sprite import SpriteSet
-from zora.rom.recorder_tunes import RecorderTune
 from zora.rom.player_settings import (
+    CharacterColors,
+    DeathWarp,
+    LinkSprite,
+    LowHealthBeep,
+    Music,
+    PlayerSettingError,
+    PlayerSettings,
     RecorderTuneMode,
-    CharacterColors, DeathWarp, LinkSprite, LowHealthBeep, Music, PlayerSettingError, PlayerSettings, SelectSwap,
-    apply_player_settings, written_offsets,
+    SelectSwap,
+    apply_player_settings,
 )
+from zora.rom.recorder_tunes import RecorderTune
 from zora.rom.serialize.rom_file import serialize_to_rom
+from zora_web.api import player_settings_from_page
 
 REPO = Path(__file__).resolve().parent.parent
 SEEDS = (1, 2, 3)
@@ -123,9 +130,16 @@ def test_randomized_music_chooses_only_the_statistics_screen() -> None:
     for music in (Music.RANDOM_STANDARD, Music.RANDOM_LOCAL):
         changed = apply_player_settings(rom, PlayerSettings(music=music))
         differing = {i for i, (a, b) in enumerate(zip(rom, changed, strict=True)) if a != b}
-        assert differing and differing <= written_offsets(STATISTICS_SCREEN)
+        assert differing and differing <= _written_offsets(
+            STATISTICS_SCREEN
+        )
     switches = PlayerSettings(music_streaming_safe_only=False)
-    assert {name for name in APPLIED_AFTER if getattr(switches, name) != getattr(PlayerSettings(), name)} == APPLIED_AFTER
+    changed_after = {
+        name
+        for name in APPLIED_AFTER
+        if getattr(switches, name) != getattr(PlayerSettings(), name)
+    }
+    assert changed_after == APPLIED_AFTER
     assert apply_player_settings(rom, switches) == rom
 
 
@@ -143,7 +157,7 @@ def test_defaults_leave_finished_roms_byte_identical(seed: int) -> None:
         styled = generate_rom(flags, seed, base()).rom
         assert styled == generate_rom(flags, seed, base(), UNSET).rom == apply_player_settings(rom, UNSET)
         differing = {i for i, (a, b) in enumerate(zip(rom, styled, strict=True)) if a != b}
-        assert differing and differing <= written_offsets(STATISTICS_SCREEN)
+        assert differing and differing <= _written_offsets(STATISTICS_SCREEN)
 
 
 def beside(name: str) -> PlayerSettings:
@@ -157,7 +171,12 @@ def beside(name: str) -> PlayerSettings:
     if name == "recorder_tune_mode":
         return replace(PlayerSettings(), recorder_tunes=SAMPLE_RECORDER_TUNES, recorder_tune_name="zora-test-a")
     if name == "recorder_tune_name":
-        return replace(PlayerSettings(), recorder_tune_mode=RecorderTuneMode.TUNE, recorder_tunes=SAMPLE_RECORDER_TUNES, recorder_tune_name="zora-test-a")
+        return replace(
+            PlayerSettings(),
+            recorder_tune_mode=RecorderTuneMode.TUNE,
+            recorder_tunes=SAMPLE_RECORDER_TUNES,
+            recorder_tune_name="zora-test-a",
+        )
     return PlayerSettings()
 
 
@@ -176,9 +195,10 @@ def _piece_len(piece: Any) -> int:
     raise TypeError(f"Unsupported patch piece: {type(piece)!r}")
 
 
-def written_offsets(name: str) -> set[int]:
+def _written_offsets(name: str) -> set[int]:
     """Return ROM byte offsets written by `name` (or `STATISTICS_SCREEN`)."""
-    from zora.rom.player_settings import _write, SETTINGS
+    from zora.rom.player_settings import _write
+    from zora.rom.player_settings_data import SETTINGS
 
     base_rom = bytearray(unset(MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS[0]))
     if name == STATISTICS_SCREEN:
@@ -218,17 +238,17 @@ def test_each_setting_changes_only_its_own_bytes(name: str, value: Any) -> None:
     rom = apply_player_settings(unset(MVP_BASELINE_LEVEL_ENCODING_OFF, SEEDS[0]), beside(name))
     changed = apply_player_settings(rom, one_setting(name, value))
     differing = {i for i, (a, b) in enumerate(zip(rom, changed, strict=True)) if a != b}
-    assert differing and differing <= written_offsets(name)
+    assert differing and differing <= _written_offsets(name)
     for other in NON_DEFAULTS:
         if other != name:
-            assert not differing & written_offsets(other), other
+            assert not differing & _written_offsets(other), other
 
 
 def test_settings_never_share_a_byte() -> None:
     for first in (*NON_DEFAULTS, STATISTICS_SCREEN):
         for second in (*NON_DEFAULTS, STATISTICS_SCREEN):
             if first < second:
-                assert not written_offsets(first) & written_offsets(second), (first, second)
+                assert not _written_offsets(first) & _written_offsets(second), (first, second)
 
 
 @pytest.mark.parametrize(("name", "value"), CASES, ids=CASE_IDS)
